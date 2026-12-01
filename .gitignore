@@ -19,6 +19,8 @@
 .vscode
 .zed
 .DS_Store
+AGENTS.md
+CLAUDE.md
 
 # dev test only
 /dev/
