@@ -15,15 +15,17 @@ type stream struct {
 	id uint32
 	s  *session
 
-	in        chan []byte
-	readBuf   []byte
-	readDone  chan struct{}
-	done      chan struct{}
-	closeIn   sync.Once
-	closeOnce sync.Once
-	fin       *frameWrite // published by closeOnce
-	readMu    sync.Mutex
-	writeMu   sync.Mutex
+	in         chan []byte
+	readBuf    []byte
+	readDone   chan struct{}
+	done       chan struct{}
+	closeIn    sync.Once
+	closeOnce  sync.Once
+	synack     chan synackResult
+	synackOnce sync.Once
+	fin        *frameWrite // published by closeOnce
+	readMu     sync.Mutex
+	writeMu    sync.Mutex
 
 	readDeadline  streamDeadline
 	writeDeadline streamDeadline
@@ -72,7 +74,14 @@ func (st *stream) Read(p []byte) (int, error) {
 		case <-st.done:
 			return 0, net.ErrClosed
 		case <-st.s.done:
-			return 0, st.s.Err()
+			select {
+			case st.readBuf = <-st.in:
+			default:
+				if channelClosed(st.readDone) {
+					return 0, io.EOF
+				}
+				return 0, st.s.Err()
+			}
 		case <-deadline:
 			return 0, os.ErrDeadlineExceeded
 		}
@@ -106,12 +115,71 @@ func (st *stream) Close() error {
 		close(st.done)
 		st.readDeadline.stop()
 		st.writeDeadline.stop()
+		st.abortSYNACK()
 		st.s.removeStream(st.id)
 		// FIN is queued behind any frame already being written. Closing a stream
 		// must not wait for a stalled transport or interrupt another stream.
 		st.fin, _ = st.s.queueFrame(frame{command: cmdFIN, streamID: st.id}, nil, nil)
 	})
 	return nil
+}
+
+func (st *stream) resolveSYNACK(data []byte) {
+	if st.synack == nil {
+		return
+	}
+	st.synackOnce.Do(func() {
+		st.synack <- synackResult{data: data}
+		close(st.synack)
+	})
+}
+
+func (st *stream) abortSYNACK() {
+	if st.synack == nil {
+		return
+	}
+	st.synackOnce.Do(func() {
+		close(st.synack)
+	})
+}
+
+func (st *stream) waitSYNACK(timeout time.Duration) error {
+	if st.synack == nil {
+		return nil
+	}
+	var timer <-chan time.Time
+	if timeout > 0 {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		timer = t.C
+	}
+	select {
+	case r, ok := <-st.synack:
+		if !ok {
+			if channelClosed(st.s.done) {
+				return st.s.Err()
+			}
+			return errStreamClosed
+		}
+		if len(r.data) > 0 {
+			return &targetDialError{msg: string(r.data)}
+		}
+		return nil
+	case <-timer:
+		return errors.New("timeout waiting for SYNACK")
+	case <-st.s.done:
+		select {
+		case r, ok := <-st.synack:
+			if ok {
+				if len(r.data) > 0 {
+					return &targetDialError{msg: string(r.data)}
+				}
+				return nil
+			}
+		default:
+		}
+		return st.s.Err()
+	}
 }
 
 func (st *stream) closeRead() {
