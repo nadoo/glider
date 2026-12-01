@@ -6,12 +6,14 @@ on:
 jobs:
   stale:
     runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
-      - uses: actions/stale@v10
+      - uses: actions/stale@v11
         with:
           stale-issue-message: 'This issue is stale because it has been open 90 days with no activity. Remove stale label or comment or this will be closed in 5 days.'
           days-before-stale: 90
           days-before-close: 5
           exempt-issue-labels: "bug,enhancement"
           exempt-pr-labels: "bug,enhancement"
-          
