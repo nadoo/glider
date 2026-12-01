@@ -162,7 +162,7 @@ OPTION:
   -logflags int
         do not change it if you do not know what it is, ref: https://pkg.go.dev/log#pkg-constants (default 19)
   -maxfailures int
-        max failures to change forwarder status to disabled (default 3)
+        max failures to change forwarder status to disabled (default 10)
   -relaytimeout int
         relay timeout(seconds)
   -rulefile value

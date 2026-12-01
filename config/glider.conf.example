@@ -189,7 +189,7 @@ strategy=rr
 # We can set some parameters for forwarders.
 
 # forwarder will be set to disabled on how many failures counted(both dial and relay).
-maxfailures=3
+maxfailures=10
 
 # timeout for create a connection(seconds)
 # dialtimeout=3
