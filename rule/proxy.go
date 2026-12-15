@@ -85,6 +85,8 @@ func (p *Proxy) findDialer(dstAddr string) *FwdrGroup {
 	}
 
 	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+
 		// check ip
 		if proxy, ok := p.ipMap.Load(ip); ok {
 			return proxy.(*FwdrGroup)
