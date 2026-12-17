@@ -15,9 +15,11 @@ type addressSet interface {
 }
 
 type setPair struct {
-	label string
-	ipv4  addressSet
-	ipv6  addressSet
+	label    string
+	ipv4     addressSet
+	ipv6     addressSet
+	staticV4 []v4Range
+	staticV6 []v6Range
 }
 
 func (p *setPair) addAddr(ip netip.Addr) error {
@@ -32,6 +34,14 @@ func (p *setPair) addPrefix(prefix netip.Prefix) error {
 		return p.ipv4.AddPrefix(prefix)
 	}
 	return p.ipv6.AddPrefix(prefix)
+}
+
+func (p *setPair) containsStatic(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return containsV4(p.staticV4, ip)
+	}
+	return containsV6(p.staticV6, ip)
 }
 
 type backend interface {
@@ -60,6 +70,12 @@ func NewManager(rules []*rule.Config) (*Manager, error) {
 	return newManager(rules, b)
 }
 
+type staticBuilder struct {
+	pair *setPair
+	v4   []v4Range
+	v6   []v6Range
+}
+
 func newManager(rules []*rule.Config, b backend) (*Manager, error) {
 	m := &Manager{
 		backend:    b,
@@ -67,8 +83,26 @@ func newManager(rules []*rule.Config, b backend) (*Manager, error) {
 		pairs:      make(map[string]*setPair),
 	}
 
+	var builders []*staticBuilder
+	builderByPair := make(map[*setPair]*staticBuilder)
+	getBuilder := func(pair *setPair) *staticBuilder {
+		if sb, ok := builderByPair[pair]; ok {
+			return sb
+		}
+		sb := &staticBuilder{pair: pair}
+		builderByPair[pair] = sb
+		builders = append(builders, sb)
+		return sb
+	}
+
 	for _, config := range rules {
-		if err := m.addRule(config); err != nil {
+		if err := m.addRule(config, getBuilder); err != nil {
+			return nil, errors.Join(err, b.Close())
+		}
+	}
+
+	for _, sb := range builders {
+		if err := populateStaticSet(sb); err != nil {
 			return nil, errors.Join(err, b.Close())
 		}
 	}
@@ -85,7 +119,7 @@ func hasSetConfig(rules []*rule.Config) bool {
 	return false
 }
 
-func (m *Manager) addRule(config *rule.Config) error {
+func (m *Manager) addRule(config *rule.Config, getBuilder func(*setPair) *staticBuilder) error {
 	pairs := make([]*setPair, 0, 2)
 
 	if config.IPSet != "" {
@@ -112,14 +146,32 @@ func (m *Manager) addRule(config *rule.Config) error {
 		pairs = append(pairs, pair)
 	}
 
+	for _, domain := range config.Domain {
+		domain = normalizeDomain(domain)
+		if domain == "" {
+			continue
+		}
+		// Match rule.Proxy semantics: later rules override earlier ones, and a rule
+		// without sets (pairs == nil) shadows parent domain rules.
+		m.domainSets[domain] = pairs
+	}
+
+	if len(pairs) == 0 {
+		return nil
+	}
+
 	for _, item := range config.IP {
 		ip, err := netip.ParseAddr(item)
 		if err != nil {
 			return fmt.Errorf("rule %q: parse set IP %q: %w", config.RulePath, item, err)
 		}
+		ip = ip.Unmap()
 		for _, pair := range pairs {
-			if err := pair.addAddr(ip); err != nil {
-				return fmt.Errorf("rule %q: add IP %q to %s: %w", config.RulePath, item, pair.label, err)
+			sb := getBuilder(pair)
+			if ip.Is4() {
+				sb.v4 = append(sb.v4, addrToV4Range(ip))
+			} else {
+				sb.v6 = append(sb.v6, addrToV6Range(ip))
 			}
 		}
 	}
@@ -129,20 +181,43 @@ func (m *Manager) addRule(config *rule.Config) error {
 		if err != nil {
 			return fmt.Errorf("rule %q: parse set CIDR %q: %w", config.RulePath, item, err)
 		}
+		prefix = normalizePrefix(prefix)
 		for _, pair := range pairs {
-			if err := pair.addPrefix(prefix); err != nil {
-				return fmt.Errorf("rule %q: add CIDR %q to %s: %w", config.RulePath, item, pair.label, err)
+			sb := getBuilder(pair)
+			if prefix.Addr().Is4() {
+				sb.v4 = append(sb.v4, prefixToV4Range(prefix))
+			} else {
+				sb.v6 = append(sb.v6, prefixToV6Range(prefix))
 			}
 		}
 	}
 
-	for _, domain := range config.Domain {
-		domain = strings.ToLower(domain)
-		for _, pair := range pairs {
-			m.domainSets[domain] = appendPair(m.domainSets[domain], pair)
-		}
+	return nil
+}
+
+func populateStaticSet(sb *staticBuilder) error {
+	sb.pair.staticV4 = mergeV4Ranges(sb.v4)
+	sb.pair.staticV6 = mergeV6Ranges(sb.v6)
+
+	var prefixes []netip.Prefix
+	for _, r := range sb.pair.staticV4 {
+		prefixes = appendV4Prefixes(prefixes, r)
+	}
+	for _, r := range sb.pair.staticV6 {
+		prefixes = appendV6Prefixes(prefixes, r)
 	}
 
+	for _, p := range prefixes {
+		if p.IsSingleIP() {
+			if err := sb.pair.addAddr(p.Addr()); err != nil {
+				return fmt.Errorf("add IP %q to %s: %w", p.Addr(), sb.pair.label, err)
+			}
+			continue
+		}
+		if err := sb.pair.addPrefix(p); err != nil {
+			return fmt.Errorf("add CIDR %q to %s: %w", p, sb.pair.label, err)
+		}
+	}
 	return nil
 }
 
@@ -158,37 +233,43 @@ func (m *Manager) pair(key string, create func() (*setPair, error)) (*setPair, e
 	return pair, nil
 }
 
-func appendPair(pairs []*setPair, pair *setPair) []*setPair {
-	for _, item := range pairs {
-		if item == pair {
-			return pairs
-		}
-	}
-	return append(pairs, pair)
-}
-
-// AddDomainIP updates all sets associated with domain or one of its parents.
+// AddDomainIP updates all sets associated with the most specific matching domain rule.
 func (m *Manager) AddDomainIP(domain string, ip netip.Addr) error {
 	if !ip.IsValid() {
 		return errors.New("netset: invalid DNS answer address")
 	}
 
-	domain = strings.ToLower(domain)
-	seen := make(map[*setPair]struct{})
+	domain = normalizeDomain(domain)
+	pairs := m.findDomainSets(domain)
+	if len(pairs) == 0 {
+		return nil
+	}
+
+	ip = ip.Unmap()
 	var errs []error
-	for i := len(domain); i != -1; {
-		i = strings.LastIndexByte(domain[:i], '.')
-		for _, pair := range m.domainSets[domain[i+1:]] {
-			if _, ok := seen[pair]; ok {
-				continue
-			}
-			seen[pair] = struct{}{}
-			if err := pair.addAddr(ip); err != nil {
-				errs = append(errs, fmt.Errorf("add DNS answer %s for %q to %s: %w", ip, domain, pair.label, err))
-			}
+	for _, pair := range pairs {
+		if pair.containsStatic(ip) {
+			continue
+		}
+		if err := pair.addAddr(ip); err != nil {
+			errs = append(errs, fmt.Errorf("add DNS answer %s for %q to %s: %w", ip, domain, pair.label, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (m *Manager) findDomainSets(domain string) []*setPair {
+	for domain != "" {
+		if pairs, ok := m.domainSets[domain]; ok {
+			return pairs
+		}
+		_, rest, ok := strings.Cut(domain, ".")
+		if !ok {
+			break
+		}
+		domain = rest
+	}
+	return nil
 }
 
 // Close closes all netlink sockets owned by the manager.

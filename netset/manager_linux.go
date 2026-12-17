@@ -122,7 +122,10 @@ type nftSetTarget struct {
 }
 
 func (s nftSetTarget) AddAddr(ip netip.Addr) error {
-	return s.set.AddAddr(ip)
+	if err := s.set.AddAddr(ip); err != nil && !errors.Is(err, syscall.EEXIST) {
+		return err
+	}
+	return nil
 }
 
 func (s nftSetTarget) AddPrefix(prefix netip.Prefix) error {

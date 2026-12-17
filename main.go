@@ -28,12 +28,12 @@ func main() {
 	// ipset and nftables set manager
 	netsetM, err := netset.NewManager(config.rules)
 	if err != nil {
-		log.F("[netset] create manager error: %s", err)
+		log.Printf("[netset] create manager error: %s", err)
 	}
 	if netsetM != nil {
 		defer func() {
 			if err := netsetM.Close(); err != nil {
-				log.F("[netset] close error: %s", err)
+				log.Printf("[netset] close error: %s", err)
 			}
 		}()
 	}

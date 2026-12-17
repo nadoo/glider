@@ -1,8 +1,10 @@
 package rule
 
 import (
+	"cmp"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 
@@ -10,18 +12,24 @@ import (
 	"github.com/nadoo/glider/proxy"
 )
 
+type cidrRule struct {
+	prefix netip.Prefix
+	group  *FwdrGroup
+}
+
 // Proxy implements the proxy.Proxy interface with rule support.
 type Proxy struct {
 	main      *FwdrGroup
 	all       []*FwdrGroup
 	domainMap sync.Map
 	ipMap     sync.Map
-	cidrMap   sync.Map
+	cidrs     []cidrRule
 }
 
 // NewProxy returns a new rule proxy.
 func NewProxy(mainForwarders []string, mainStrategy *Strategy, rules []*Config) *Proxy {
 	rd := &Proxy{main: NewFwdrGroup("main", mainForwarders, mainStrategy)}
+	cidrGroups := make(map[netip.Prefix]*FwdrGroup)
 
 	for _, r := range rules {
 		group := NewFwdrGroup(r.RulePath, r.Forward, &r.Strategy)
@@ -37,7 +45,7 @@ func NewProxy(mainForwarders []string, mainStrategy *Strategy, rules []*Config) 
 				log.F("[rule] parse ip error: %s", err)
 				continue
 			}
-			rd.ipMap.Store(ip, group)
+			rd.ipMap.Store(ip.Unmap(), group)
 		}
 
 		for _, s := range r.CIDR {
@@ -46,9 +54,20 @@ func NewProxy(mainForwarders []string, mainStrategy *Strategy, rules []*Config) 
 				log.F("[rule] parse cidr error: %s", err)
 				continue
 			}
-			rd.cidrMap.Store(cidr, group)
+			cidrGroups[normalizePrefix(cidr)] = group
 		}
 	}
+
+	rd.cidrs = make([]cidrRule, 0, len(cidrGroups))
+	for prefix, group := range cidrGroups {
+		rd.cidrs = append(rd.cidrs, cidrRule{prefix: prefix, group: group})
+	}
+	slices.SortFunc(rd.cidrs, func(a, b cidrRule) int {
+		if c := cmp.Compare(b.prefix.Bits(), a.prefix.Bits()); c != 0 {
+			return c
+		}
+		return a.prefix.Addr().Compare(b.prefix.Addr())
+	})
 
 	direct := NewFwdrGroup("", nil, mainStrategy)
 	rd.domainMap.Store("direct", direct)
@@ -85,23 +104,18 @@ func (p *Proxy) findDialer(dstAddr string) *FwdrGroup {
 	}
 
 	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+
 		// check ip
 		if proxy, ok := p.ipMap.Load(ip); ok {
 			return proxy.(*FwdrGroup)
 		}
 
-		// check cidr
-		var ret *FwdrGroup
-		p.cidrMap.Range(func(key, value any) bool {
-			if key.(netip.Prefix).Contains(ip) {
-				ret = value.(*FwdrGroup)
-				return false
+		// check cidr (longest prefix match)
+		for _, rule := range p.cidrs {
+			if rule.prefix.Contains(ip) {
+				return rule.group
 			}
-			return true
-		})
-
-		if ret != nil {
-			return ret
 		}
 	}
 
@@ -112,6 +126,13 @@ func (p *Proxy) findDialer(dstAddr string) *FwdrGroup {
 	}
 
 	return p.main
+}
+
+func normalizePrefix(p netip.Prefix) netip.Prefix {
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
+	return p.Masked()
 }
 
 func normalizeDomain(domain string) string {
@@ -153,7 +174,7 @@ func (p *Proxy) Record(dialer proxy.Dialer, success bool) {
 // AddDomainIP used to update ipMap rules according to domainMap rule.
 func (p *Proxy) AddDomainIP(domain string, ip netip.Addr) error {
 	if group, ok := p.findDomainGroup(domain); ok {
-		p.ipMap.Store(ip, group)
+		p.ipMap.Store(ip.Unmap(), group)
 	}
 	return nil
 }
