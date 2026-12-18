@@ -27,7 +27,7 @@ CLAUDE.md
 .gocache/
 dev*.go
 
-*_test.go
+#*_test.go
 
 dist
 
@@ -38,6 +38,6 @@ dist
 config/rules.d/*.rule
 config/rules.d/*.list
 
-glider
+/glider
 /bak/
 /rules.d/
