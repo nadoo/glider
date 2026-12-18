@@ -1,0 +1,52 @@
+#!/usr/sbin/nft -f
+
+# LAN ingress interface(s): e.g. "br-lan" on OpenWrt, "eth1" on Debian/Armbian.
+# Multiple interfaces are supported: { "eth1", "eth1.10", "wlan0" }
+define LAN_IFS = { "br-lan" }
+
+# Glider local DNS port (set to 53 if glider listens directly on :53)
+define DNS_PORT = 53000
+
+# Glider transparent TCP redirect port (matches listen=redir://:8442)
+define REDIR_PORT = 8442
+
+# Optional: Glider IPv6 transparent TCP redirect port (matches listen=redir6://:8444)
+# define REDIR6_PORT = 8444
+
+table inet glider
+delete table inet glider
+
+table inet glider {
+	set glider {
+		type ipv4_addr
+		flags interval
+	}
+
+	set glider6 {
+		type ipv6_addr
+		flags interval
+	}
+
+	chain prerouting {
+		type nat hook prerouting priority dstnat + 1; policy accept;
+
+		# Redirect LAN DNS queries (UDP/TCP 53) to glider DNS.
+		# Comment out this rule if you do not need DNS hijacking.
+		iifname $LAN_IFS meta l4proto { tcp, udp } th dport 53 counter redirect to :$DNS_PORT
+
+		# Redirect matched IPv4 TCP traffic to glider redir listener.
+		iifname $LAN_IFS meta l4proto tcp ip daddr @glider counter redirect to :$REDIR_PORT
+
+		# Optional: redirect matched IPv6 TCP traffic to glider redir6 listener.
+		# iifname $LAN_IFS meta l4proto tcp ip6 daddr @glider6 counter redirect to :$REDIR6_PORT
+	}
+
+	chain forward {
+		type filter hook forward priority filter - 1; policy accept;
+
+		# Reject UDP/443 (QUIC/HTTP3) for matched proxy destinations so clients
+		# fall back to TCP/443 immediately and can be proxied by redir.
+		iifname $LAN_IFS ip daddr @glider udp dport 443 counter reject
+		iifname $LAN_IFS ip6 daddr @glider6 udp dport 443 counter reject
+	}
+}

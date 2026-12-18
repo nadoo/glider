@@ -6,10 +6,13 @@ After=network.target iptables.service ip6tables.service nftables.service
 Type=simple
 DynamicUser=yes
 Restart=always
+RestartSec=3s
 LimitNOFILE=102400
 
 # NOTE: CHANGE to your glider path
+ExecStartPre=+/bin/sh -c 'if [ -f /etc/glider/%i.nft ]; then nft delete table inet %i 2>/dev/null || true; nft -f /etc/glider/%i.nft; fi'
 ExecStart=/usr/bin/glider -config /etc/glider/%i.conf
+ExecStopPost=+/bin/sh -c 'if [ -f /etc/glider/%i.nft ]; then nft delete table inet %i 2>/dev/null || true; fi'
 
 # NOTE:
 # work with systemd v229 or later, so glider can listen on port below 1024 with none-root user

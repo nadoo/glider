@@ -433,6 +433,7 @@ glider -config CONFIG_PATH
 
 - [ConfigFile](config)
   - [glider.conf.example](config/glider.conf.example)
+  - [glider.nft.example](config/glider.nft.example)
   - [office.rule.example](config/rules.d/office.rule.example)
 - [Examples](config/examples)
   - [transparent proxy with dnsmasq](config/examples/8.transparent_proxy_with_dnsmasq)
@@ -450,6 +451,7 @@ glider -config CONFIG_PATH
 ## Linux Daemon
 
 - systemd: [https://github.com/nadoo/glider/tree/main/systemd](https://github.com/nadoo/glider/tree/main/systemd)
+- openwrt: [https://github.com/nadoo/glider/tree/main/openwrt](https://github.com/nadoo/glider/tree/main/openwrt)
 
 - <details> <summary>docker: click to see details</summary>
 

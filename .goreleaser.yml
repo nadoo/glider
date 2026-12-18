@@ -46,6 +46,7 @@ archives:
       - README.md
       - config/**/*
       - systemd/*
+      - openwrt/**/*
 
 snapshot:
   version_template: '{{ incpatch .Version }}-dev-{{.ShortCommit}}'
@@ -83,6 +84,9 @@ nfpms:
 
       - src: config/glider.conf.example
         dst: /etc/glider/glider.conf.example
+
+      - src: config/glider.nft.example
+        dst: /etc/glider/glider.nft.example
 
     scripts:
       postinstall: "systemd/postinstall.sh"
