@@ -450,8 +450,8 @@ glider -config CONFIG_PATH
 
 ## Linux Daemon
 
-- systemd: [https://github.com/nadoo/glider/tree/main/systemd](https://github.com/nadoo/glider/tree/main/systemd)
-- openwrt: [https://github.com/nadoo/glider/tree/main/openwrt](https://github.com/nadoo/glider/tree/main/openwrt)
+- systemd: [https://github.com/nadoo/glider/tree/main/deploy/systemd](https://github.com/nadoo/glider/tree/main/deploy/systemd)
+- openwrt: [https://github.com/nadoo/glider/tree/main/deploy/openwrt](https://github.com/nadoo/glider/tree/main/deploy/openwrt)
 
 - <details> <summary>docker: click to see details</summary>
 
@@ -461,13 +461,6 @@ glider -config CONFIG_PATH
       -v /etc/glider:/etc/glider \
       -v /etc/localtime:/etc/localtime:ro \
       nadoo/glider -config=/etc/glider/glider.conf
-    ```
-  - run watchtower if you need auto update
-    ```
-    docker run -d --name watchtower --restart=always \
-      -v /var/run/docker.sock:/var/run/docker.sock \
-      containrrr/watchtower --interval 21600 --cleanup \
-      glider
     ```
   - open udp ports if you need udp nat fullcone
     ```

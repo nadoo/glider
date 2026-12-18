@@ -59,7 +59,7 @@ nft 'add rule inet glider forward iifname "br-lan" ip daddr @glider udp dport 44
 nft 'add rule inet glider forward iifname "br-lan" ip6 daddr @glider6 udp dport 443 counter reject'
 ```
 
-You can also adapt [glider.nft.example](../../glider.nft.example) and manage its lifecycle automatically with [glider@.service](../../../systemd/glider@.service) or [openwrt/init.d/glider](../../../openwrt/init.d/glider).
+You can also adapt [glider.nft.example](../../glider.nft.example) and manage its lifecycle automatically with [glider@.service](../../../deploy/systemd/glider@.service) or [deploy/openwrt/init.d/glider](../../../deploy/openwrt/init.d/glider).
 
 #### 2. Configure dnsmasq
 ```bash

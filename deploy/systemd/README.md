@@ -12,7 +12,7 @@ cp glider /usr/bin/
 
 ```bash
 # copy service file to systemd
-cp systemd/glider@.service /etc/systemd/system/
+cp deploy/systemd/glider@.service /etc/systemd/system/
 systemctl daemon-reload
 ```
 
@@ -42,4 +42,4 @@ systemctl enable glider@glider
 systemctl start glider@glider
 ```
 
-See [glider@.service](glider%40.service) and [glider.nft.example](../config/glider.nft.example)
+See [glider@.service](glider%40.service) and [glider.nft.example](../../config/glider.nft.example)

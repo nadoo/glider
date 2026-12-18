@@ -45,8 +45,7 @@ archives:
       - LICENSE
       - README.md
       - config/**/*
-      - systemd/*
-      - openwrt/**/*
+      - deploy/**/*
 
 snapshot:
   version_template: '{{ incpatch .Version }}-dev-{{.ShortCommit}}'
@@ -79,7 +78,7 @@ nfpms:
     section: default
     priority: optional
     contents:
-      - src: systemd/glider@.service
+      - src: deploy/systemd/glider@.service
         dst: /etc/systemd/system/glider@.service
 
       - src: config/glider.conf.example
@@ -89,9 +88,9 @@ nfpms:
         dst: /etc/glider/glider.nft.example
 
     scripts:
-      postinstall: "systemd/postinstall.sh"
-      preremove: "systemd/preremove.sh"
-      postremove: "systemd/postremove.sh"
+      postinstall: "deploy/systemd/postinstall.sh"
+      preremove: "deploy/systemd/preremove.sh"
+      postremove: "deploy/systemd/postremove.sh"
 
     deb:
       triggers:

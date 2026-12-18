@@ -31,7 +31,7 @@ When `/etc/glider/glider.nft` exists, `/etc/init.d/glider` automatically loads i
 #### 4. install init script
 
 ```bash
-cp openwrt/init.d/glider /etc/init.d/glider
+cp deploy/openwrt/init.d/glider /etc/init.d/glider
 chmod +x /etc/init.d/glider
 ```
 
@@ -71,4 +71,4 @@ To keep glider files across OpenWrt firmware upgrades, add the paths you use to 
 /etc/init.d/glider
 ```
 
-See [init.d/glider](init.d/glider) and [glider.nft.example](../config/glider.nft.example)
+See [init.d/glider](init.d/glider) and [glider.nft.example](../../config/glider.nft.example)

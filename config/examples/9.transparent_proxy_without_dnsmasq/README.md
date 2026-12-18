@@ -134,8 +134,8 @@ table inet glider {
 
 - **IPv6 note**: `listen=redir://:1081` only handles IPv4. To proxy IPv6 with `ip6 daddr @glider6`, add a separate IPv6 listener such as `listen=redir6://:1082` in `glider.conf` and redirect `@glider6` TCP traffic to `:1082`.
 - **Service lifecycle integration**:
-  - **systemd** ([glider@.service](../../../systemd/glider@.service)): automatically loads `/etc/glider/<instance>.nft` on start and deletes `table inet <instance>` on stop.
-  - **OpenWrt procd** ([openwrt/init.d/glider](../../../openwrt/init.d/glider)): automatically loads `/etc/glider/glider.nft` on start and deletes `table inet glider` on stop.
+  - **systemd** ([glider@.service](../../../deploy/systemd/glider@.service)): automatically loads `/etc/glider/<instance>.nft` on start and deletes `table inet <instance>` on stop.
+  - **OpenWrt procd** ([deploy/openwrt/init.d/glider](../../../deploy/openwrt/init.d/glider)): automatically loads `/etc/glider/glider.nft` on start and deletes `table inet glider` on stop.
   - Load `glider.nft` *before* starting `glider` so `table inet glider` exists when `glider` populates `@glider`. Deleting `table inet glider` on stop immediately restores direct LAN connectivity.
 
 #### 3. Coexisting with local dnsmasq (e.g. OpenWrt / Debian routers)
