@@ -1,11 +1,14 @@
 package http
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/textproto"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nadoo/glider/pkg/log"
@@ -105,6 +108,15 @@ func (s *HTTP) servHTTPS(r *request, c net.Conn) {
 }
 
 func (s *HTTP) servHTTP(req *request, c *proxy.Conn) {
+	if req.target == "" {
+		fmt.Fprintf(c, "%s 400 Bad Request\r\n\r\n", req.proto)
+		log.F("[http] %s <-> missing target host for %s %s", c.RemoteAddr(), req.method, req.uri)
+		return
+	}
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
 	rc, dialer, err := s.proxy.Dial("tcp", req.target)
 	if err != nil {
 		fmt.Fprintf(c, "%s 502 ERROR\r\n\r\n", req.proto)
@@ -124,12 +136,16 @@ func (s *HTTP) servHTTP(req *request, c *proxy.Conn) {
 	}
 
 	// copy the left request bytes to remote server. eg. length specificed or chunked body.
-	go func() {
+	wg.Go(func() {
 		if _, err := c.Reader().Peek(1); err == nil {
-			proxy.Copy(rc, c)
-			rc.SetDeadline(time.Now())
-			c.SetDeadline(time.Now())
+			if _, err := proxy.Copy(rc, c); !errors.Is(err, os.ErrDeadlineExceeded) {
+				rc.SetReadDeadline(time.Now().Add(5 * time.Second))
+			}
 		}
+	})
+	defer func() {
+		c.SetReadDeadline(time.Now())
+		rc.SetWriteDeadline(time.Now())
 	}()
 
 	r := pool.GetBufReader(rc)

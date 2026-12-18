@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nadoo/glider/proxy"
 )
@@ -232,4 +234,124 @@ func TestHTTPClientAndServer(t *testing.T) {
 	}
 	c3.Close()
 	wg.Wait()
+}
+
+func TestServeMissingHost(t *testing.T) {
+	var wg sync.WaitGroup
+
+	// Origin-form request without Host returns 400 and never calls proxy.Dial.
+	dialCalled := false
+	noHostSrv, err := NewHTTPServer("http://127.0.0.1:8080", &mockProxy{
+		dialer: &mockDialer{addr: "DIRECT"},
+		dialFn: func(string, string) (net.Conn, error) {
+			dialCalled = true
+			return nil, errors.New("unexpected dial")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, s1 := net.Pipe()
+	wg.Go(func() { noHostSrv.Serve(s1) })
+	_, _ = io.WriteString(c1, "GET / HTTP/1.1\r\n\r\n")
+	noHostResp, err := io.ReadAll(c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(noHostResp), "400 Bad Request") {
+		t.Fatalf("missing-host response = %q, want 400 Bad Request", noHostResp)
+	}
+	if dialCalled {
+		t.Fatal("proxy.Dial was called for request without target host")
+	}
+	c1.Close()
+	wg.Wait()
+
+	// pretend=true still returns 404 Not Found for hostless probes.
+	pretendSrv, err := NewHTTPServer("http://127.0.0.1:8080?pretend=true", &mockProxy{
+		dialer: &mockDialer{addr: "DIRECT"},
+		dialFn: func(string, string) (net.Conn, error) {
+			return nil, errors.New("unexpected dial")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, s2 := net.Pipe()
+	wg.Go(func() { pretendSrv.Serve(s2) })
+	_, _ = io.WriteString(c2, "GET / HTTP/1.0\r\n\r\n")
+	pretendHostlessResp, err := io.ReadAll(c2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pretendHostlessResp), "404 Not Found") {
+		t.Fatalf("pretend hostless response = %q, want 404 Not Found", pretendHostlessResp)
+	}
+	c2.Close()
+	wg.Wait()
+}
+
+func TestServHTTPSequentialReuse(t *testing.T) {
+	srv, err := NewHTTPServer("http://127.0.0.1:8080", &mockProxy{
+		dialer: &mockDialer{addr: "DIRECT"},
+		dialFn: func(network, addr string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go func() {
+				defer s.Close()
+				r := bufio.NewReader(s)
+				tpr := textproto.NewReader(r)
+				line, err := tpr.ReadLine()
+				if err != nil {
+					return
+				}
+				hdr, err := tpr.ReadMIMEHeader()
+				if err != nil {
+					return
+				}
+				var respBody string
+				if cl, err := strconv.Atoi(hdr.Get("Content-Length")); err == nil && cl > 0 {
+					body := make([]byte, cl)
+					if _, err := io.ReadFull(r, body); err != nil {
+						return
+					}
+					respBody = string(body)
+				} else {
+					method, _, _, _ := parseStartLine(line)
+					respBody = method + "!"
+				}
+				_, _ = io.WriteString(s, "HTTP/1.1 200 OK\r\nContent-Length: "+strconv.Itoa(len(respBody))+"\r\n\r\n"+respBody)
+			}()
+			return c, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := range 10 {
+		for _, tc := range []struct {
+			raw  string
+			want string
+		}{
+			{"GET http://web.local/get HTTP/1.1\r\nHost: web.local\r\n\r\n", "GET!"},
+			{"POST http://web.local/post HTTP/1.1\r\nHost: web.local\r\nContent-Length: 5\r\n\r\nhello", "hello"},
+		} {
+			c, s := net.Pipe()
+			c.SetDeadline(time.Now().Add(3 * time.Second))
+			wg.Go(func() { srv.Serve(s) })
+			if _, err := io.WriteString(c, tc.raw); err != nil {
+				t.Fatalf("iter %d write: %v", i, err)
+			}
+			resp, err := io.ReadAll(c)
+			if err != nil {
+				t.Fatalf("iter %d read: %v", i, err)
+			}
+			if !strings.Contains(string(resp), "200 OK") || !strings.HasSuffix(string(resp), tc.want) {
+				t.Fatalf("iter %d response = %q, want suffix %q", i, resp, tc.want)
+			}
+			c.Close()
+			wg.Wait()
+		}
+	}
 }

@@ -87,26 +87,33 @@ func parseRequest(r *bufio.Reader) (*request, error) {
 		header: header,
 	}
 
-	if u.IsAbs() {
+	if justAuthority {
+		req.ruri = uri
+		req.absuri = uri
+	} else if u.IsAbs() {
 		req.absuri = u.String()
 		relative := *u
 		relative.Scheme, relative.Host = "", ""
 		req.ruri = relative.String()
 	} else {
 		req.ruri = u.String()
-		base, err := url.Parse("http://" + header.Get("Host"))
-		if err != nil {
-			return nil, err
+		if host := header.Get("Host"); host != "" {
+			base, err := url.Parse("http://" + host)
+			if err != nil {
+				return nil, err
+			}
+			u = base.ResolveReference(u)
+			req.absuri = u.String()
 		}
-		u = base.ResolveReference(u)
-		req.absuri = u.String()
 	}
 
-	port := u.Port()
-	if port == "" {
-		port = "80"
+	if host := u.Hostname(); host != "" {
+		port := u.Port()
+		if port == "" {
+			port = "80"
+		}
+		req.target = net.JoinHostPort(host, port)
 	}
-	req.target = net.JoinHostPort(u.Hostname(), port)
 
 	return req, nil
 }
