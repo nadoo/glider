@@ -482,8 +482,16 @@ func (m *Message) UnmarshalDomainTo(sb *strings.Builder, b []byte) (int, error) 
 				return 0, errors.New("UnmarshalDomainTo: not enough size for compressed domain")
 			}
 
-			offset := binary.BigEndian.Uint16(b[idx : idx+2])
-			if err := m.UnmarshalDomainPointTo(sb, int(offset&0x3FFF)); err != nil {
+			// b is a suffix of the message, so its start is the absolute
+			// position of this name. A pointer must refer to an earlier name
+			// (RFC 1035 4.1.4: "a prior occurrence"); otherwise a pointer
+			// loop recurses until the stack overflows.
+			offset := int(binary.BigEndian.Uint16(b[idx:idx+2]) & 0x3FFF)
+			if offset >= len(m.unMarshaled)-len(b) {
+				return 0, errors.New("UnmarshalDomainTo: compression pointer does not point to a prior name")
+			}
+
+			if err := m.UnmarshalDomainPointTo(sb, offset); err != nil {
 				return 0, err
 			}
 

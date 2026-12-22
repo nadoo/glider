@@ -3,6 +3,7 @@ package dns
 import (
 	"fmt"
 	"net/netip"
+	"runtime/debug"
 	"testing"
 )
 
@@ -53,6 +54,31 @@ func TestUnmarshalAddressRecordLength(t *testing.T) {
 			want, _ := netip.AddrFromSlice(data)
 			if len(parsed.Answers) != 1 || parsed.Answers[0].IP != want {
 				t.Fatalf("decoded address = %v, want %s", parsed.Answers, want)
+			}
+		})
+	}
+}
+
+func TestUnmarshalMessageCompressionPointerLoop(t *testing.T) {
+	// Keep a runaway recursion cheap: without the fix the process dies with a
+	// stack overflow, which cannot be recovered.
+	defer debug.SetMaxStack(debug.SetMaxStack(32 << 20))
+
+	header := []byte{0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+	tail := []byte{0x00, 0x01, 0x00, 0x01} // QTYPE A, QCLASS IN
+
+	for _, tt := range []struct {
+		name string
+		qn   []byte
+	}{
+		{"pointer to itself", []byte{0xC0, 12}},
+		{"label then pointer back to the label", []byte{1, 'a', 0xC0, 12}},
+		{"two pointers to each other", []byte{0xC0, 14, 0xC0, 12}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wire := append(append(append([]byte{}, header...), tt.qn...), tail...)
+			if _, err := UnmarshalMessage(wire[:len(wire):len(wire)]); err == nil {
+				t.Fatal("accepted a message whose compressed name points back into itself")
 			}
 		})
 	}
