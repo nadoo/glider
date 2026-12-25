@@ -124,12 +124,22 @@ func (s *HTTP) servHTTP(req *request, c *proxy.Conn) {
 	}
 
 	// copy the left request bytes to remote server. eg. length specificed or chunked body.
+	// The goroutine reads from c's pooled reader, so servHTTP must not return
+	// (and Serve must not close c, which gives the reader back to the pool)
+	// until it has stopped.
+	copyDone := make(chan struct{})
 	go func() {
+		defer close(copyDone)
 		if _, err := c.Reader().Peek(1); err == nil {
 			proxy.Copy(rc, c)
 			rc.SetDeadline(time.Now())
 			c.SetDeadline(time.Now())
 		}
+	}()
+	defer func() {
+		rc.SetDeadline(time.Now())
+		c.SetReadDeadline(time.Now())
+		<-copyDone
 	}()
 
 	r := pool.GetBufReader(rc)
